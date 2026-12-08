@@ -4,6 +4,8 @@
 import argparse, datetime, hashlib, json, os, platform, re, shutil, subprocess, sys, uuid
 from pathlib import Path
 
+import advisory_exceptions
+
 ROOT = Path(__file__).resolve().parents[1]
 a = argparse.ArgumentParser()
 a.add_argument("--out", required=True)
@@ -196,11 +198,33 @@ if not args.skip_audit:
         raise RuntimeError(
             "Install pinned cargo-audit 0.22.2 or explicitly use --skip-audit"
         )
+    # Accepted advisories and their conditions: scripts/advisory-exceptions.json.
+    exceptions = advisory_exceptions.load()
+    database = ROOT / "outputs/advisory-db"
     report = json.loads(
-        run("rustsec", [audit, "audit", "--json", "--db", ROOT / "outputs/advisory-db"])
+        run(
+            "rustsec",
+            [audit, "audit", "--json", "--db", database]
+            + advisory_exceptions.ignore_arguments(exceptions),
+        )
     )
-    assert not report["vulnerabilities"]["found"]
+    # The same database without the exceptions. cargo-audit exits with 1 when it
+    # finds an advisory, so this run is not a step; its findings are compared.
+    plain = subprocess.run(
+        [str(audit), "audit", "--json", "--no-fetch", "--db", str(database)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    record = advisory_exceptions.check(
+        exceptions,
+        subprocess.check_output(["rustc", "-vV"], cwd=ROOT, text=True),
+        report,
+        json.loads(plain.stdout),
+    )
+    print(f"rustsec-exceptions: {len(exceptions)}", flush=True)
     (out / "rustsec.json").write_text(json.dumps(report, indent=2) + "\n")
+    (out / "rustsec-exceptions.json").write_text(json.dumps(record, indent=2) + "\n")
 run("release", ["cargo", "build", "--workspace", "--release", "--locked"])
 check_default_build("release-binaries", ROOT / "target/release")
 for binary in ["openproof-witness", "openproof-role"]:
@@ -286,7 +310,7 @@ tcb = json.loads(run("tcb-report", [sys.executable, "scripts/tcb_count.py", "--j
 
 {count} Rust tests passed. Formatting, Clippy, schema checks, 224 evidence, 94 trust and {differential} Go/Rust witness differential cases (including owner passkey assertions), the separate-process agent pilot, declared-license policy, and release build passed.
 
-RustSec audit: {'SKIPPED explicitly' if args.skip_audit else 'passed; database revision recorded in rustsec.json'}.
+RustSec audit: {'SKIPPED explicitly' if args.skip_audit else advisory_exceptions.summary(exceptions)}.
 Platform: {platform.platform()}.
 Python tests of the Rust owner app, MCP server, broker, role service and review page: passed. Trusted code: {tcb["total"]} lines (docs/TCB.md). External model calls: never made by this validation script.
 

@@ -246,7 +246,10 @@ not trusted.
 - **Dependencies and build tools.** The Rust and Go dependencies are locked.
   Validation checks the Rust dependencies against the RustSec advisory
   database and against a list of accepted licenses. That finds known
-  problems only. No
+  problems only. One advisory is accepted on a condition that validation
+  checks: RUSTSEC-2026-0620 in curve25519-dalek, which applies only to a
+  build with a nightly compiler ([BUILD.md](BUILD.md#advisory-exceptions)).
+  No
   release is signed, and no build has been reproduced on a separate machine.
 - **Code outside the trusted list.** A defect there can break a feature or
   stop OpenProof. [TCB.md](TCB.md) gives the reason, for each area, why it
